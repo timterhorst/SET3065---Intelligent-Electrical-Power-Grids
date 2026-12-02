@@ -198,29 +198,41 @@ class TestMlogit(unittest.TestCase):
         self.assertGreater(out, 0.2)
 
 
-class TestOptionalRealData(unittest.TestCase):
-    def test_real_data_if_present(self):
-        candidates = [
-            os.path.join(os.path.dirname(__file__), "data.csv"),
-            os.path.join(os.path.dirname(__file__), "digits.csv"),
-            os.path.join(os.path.dirname(__file__), "mnist.csv"),
-            os.environ.get("NLO_A2_DATA", ""),
-        ]
-        path = next((p for p in candidates if p and os.path.isfile(p)), None)
-        if path is None:
-            self.skipTest("No real dataset file present")
+class TestSampleDigitsData(unittest.TestCase):
+    def test_sample_digits_smoke(self):
+        """Smoke-test load_data / image_data / accuracy on bundled sample_digits.csv."""
+        path = os.path.join(os.path.dirname(__file__), "sample_digits.csv")
+        # Optional override for a larger external file if present
+        override = os.environ.get("NLO_A2_DATA", "")
+        if override and os.path.isfile(override):
+            path = override
+        self.assertTrue(os.path.isfile(path), f"missing sample data: {path}")
+
         X, Y = load_data(path)
         self.assertEqual(X.ndim, 2)
         self.assertEqual(Y.ndim, 2)
         self.assertEqual(X.shape[0], Y.shape[0])
+        self.assertAlmostEqual(float(X.min()), 0.0, places=5)
+        self.assertAlmostEqual(float(X.max()), 1.0, places=5)
+        self.assertTrue(np.allclose(Y.sum(axis=1), 1.0))
+        # Bundled sample: 40 rows, 8x8 pixels, classes 0–9
+        if os.path.basename(path) == "sample_digits.csv":
+            self.assertEqual(X.shape, (40, 64))
+            self.assertEqual(Y.shape, (40, 10))
+
         p = X.shape[1]
         side = int(np.sqrt(p))
-        if side * side == p:
-            img = image_data(X, 0)
-            self.assertEqual(img.shape, (side, side))
-        # Light smoke: accuracy at zero params is in [0,1]
+        self.assertEqual(side * side, p)
+        img = image_data(X, 0)
+        self.assertEqual(img.ndim, 2)
+        self.assertEqual(img.shape, (side, side))
+        self.assertGreaterEqual(float(img.min()), 0.0)
+        self.assertLessEqual(float(img.max()), 1.0)
+
         n_params = (Y.shape[1] - 1) * (p + 1)
-        acc = mlogit_accuracy(np.zeros(n_params), X[: min(200, X.shape[0])], Y[: min(200, Y.shape[0])])
+        n = min(200, X.shape[0])
+        acc = mlogit_accuracy(np.zeros(n_params), X[:n], Y[:n])
+        self.assertIsInstance(acc, float)
         self.assertGreaterEqual(acc, 0.0)
         self.assertLessEqual(acc, 1.0)
 
