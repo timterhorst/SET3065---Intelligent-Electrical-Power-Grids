@@ -1,14 +1,15 @@
-"""NLO Assignment 2: multinomial logistic regression helpers."""
+"""NLO opdracht 2: multinominale logistische regressie."""
 
 import numpy as np
 
 
 def load_data(path):
-    """Load semicolon-separated labeled data and return affine-scaled X and one-hot Y.
+    """Lees data in uit een bestand met ; als scheidingsteken.
 
-    The first column holds class labels; remaining columns are features.
-    Y columns are ordered by sorted unique class labels ascending.
-    X is scaled so its global minimum maps to 0 and maximum to 1.
+    Eerste kolom: klassenlabels. Overige kolommen: features X.
+    Y is one-hot, met kolommen in oplopende klassevolgorde.
+    Schaal X affien zodat min naar 0 en max naar 1 gaat.
+    Geef (X, Y) terug.
     """
     raw = np.loadtxt(path, delimiter=";", skiprows=1)
     if raw.ndim == 1:
@@ -37,11 +38,10 @@ def load_data(path):
 
 
 def image_data(X, i):
-    """Return observation i reshaped as a square image with black digits on white.
+    """Maak observatie i klaar om te plotten als zwart cijfer op wit.
 
-    After affine scaling, larger feature values are darker in the original data.
-    For matplotlib's gray colormap (0=black, 1=white), the image is inverted so
-    digits appear dark on a light background.
+    Vorm de i-de rij van X om tot een vierkant plaatje.
+    Keer de waarden om (1 - rij), zodat het cijfer donker is.
     """
     row = np.asarray(X[i], dtype=float)
     p = row.size
@@ -53,14 +53,9 @@ def image_data(X, i):
 
 
 def _softmax_logits(theta, X, d):
-    """Compute linear predictors and class probabilities for the multinomial logit.
+    """Bereken eta_ij = v_j + w_j · x_i en de normalisatie Q_i.
 
-    Returns
-    -------
-    eta : ndarray, shape (m, d-1)
-        Affine scores v_j + w_j · x_i for classes 1..d-1.
-    Q : ndarray, shape (m,)
-        Normalizers 1 + sum_j exp(eta_ij).
+    Q_i = 1 + som_j exp(eta_ij). Geeft (eta, Q) terug.
     """
     m, p = X.shape
     params = (d - 1) * (p + 1)
@@ -83,10 +78,10 @@ def _softmax_logits(theta, X, d):
 
 
 def class_probabilities(theta, X, d):
-    """Return predicted class probabilities q_ij for all observations.
+    """Bereken de klassenkansen q_ij voor alle observaties.
 
-    Columns 0..d-2 correspond to parameterized classes; column d-1 is the
-    baseline class with probability 1/Q_i.
+    Voor j < d: q_ij = exp(v_j + w_j · x_i) / Q_i.
+    Voor de laatste klasse: q_id = 1 / Q_i.
     """
     eta, Q = _softmax_logits(theta, X, d)
     row_max = np.maximum(0.0, np.max(eta, axis=1))
@@ -98,7 +93,7 @@ def class_probabilities(theta, X, d):
 
 
 def log_likelihood(theta, X, Y):
-    """Evaluate the unregularized multinomial log-likelihood F(theta)."""
+    """Bereken de log-likelihood F(theta) zonder regularisatie."""
     m, p = X.shape
     d = Y.shape[1]
     eta, Q = _softmax_logits(theta, X, d)
@@ -112,10 +107,9 @@ def log_likelihood(theta, X, Y):
 
 
 def grad_llh(theta, X, Y):
-    """Return the gradient of the unregularized log-likelihood F at theta.
+    """Gradient van de log-likelihood F in theta (zonder regularisatie).
 
-    The gradient is stacked in the same order as theta:
-    [dv1; dw1; ...; dv_{d-1}; dw_{d-1}].
+    Zelfde volgorde als theta: [dv1; dw1; ...; dv_{d-1}; dw_{d-1}].
     """
     X = np.asarray(X, dtype=float)
     Y = np.asarray(Y, dtype=float)
@@ -137,11 +131,10 @@ def grad_llh(theta, X, Y):
 
 
 def bisection(grad, L, delta):
-    """Minimize a univariate function whose derivative is ``grad`` via Algorithm 1.
+    """Minimaliseer een functie met bisectie (algoritme 1).
 
-    Starts from a lower bound L with grad(L) < 0 and expands an upper bound until
-    the derivative changes sign, then bisects until the bracket width is at most
-    ``delta``.
+    grad is de afgeleide. Start bij L met grad(L) < 0.
+    Stop als U - L hoogstens delta is. Geeft (L+U)/2 terug.
     """
     U = L + delta
     while grad(U) < 0:
@@ -162,11 +155,11 @@ def bisection(grad, L, delta):
 
 
 def line_search_BFGS(grad, x0, H0, delta, epsilon):
-    """Minimize a smooth function on R^n with BFGS and bisection line search.
+    """Minimaliseer een functie met BFGS en lijnzoeken via bisectie.
 
-    Uses search direction p = -H g and chooses step length by applying
-    ``bisection`` to the directional derivative along p, starting from L = 0.
-    Returns the list of visited iterates including the starting point.
+    Zoekrichting p = -H g. Stapgrootte met bisection, start L = 0.
+    Stop als ||grad(x)|| <= epsilon.
+    Geeft een lijst van iteraties terug, inclusief het startpunt.
     """
     x = np.asarray(x0, dtype=float).ravel().copy()
     H = np.asarray(H0, dtype=float).copy()
@@ -212,10 +205,11 @@ def line_search_BFGS(grad, x0, H0, delta, epsilon):
 
 
 def mlogit(X, Y):
-    """Fit a regularized multinomial logit model and return the parameter vector.
+    """Schat theta voor het multinominale logitmodel met regularisatie.
 
-    Maximizes F(theta) - ||theta||^2 / (2 rho) by minimizing the negated
-    regularized objective with BFGS line search and the assignment hyperparameters.
+    Maximaliseer F(theta) - ||theta||^2 / (2 rho) via line_search_BFGS
+    (dus minimaliseer -F + ||theta||^2 / (2 rho)).
+    Geeft de laatste theta terug.
     """
     X = np.asarray(X, dtype=float)
     Y = np.asarray(Y, dtype=float)
@@ -237,7 +231,7 @@ def mlogit(X, Y):
 
 
 def mlogit_accuracy(theta, X, Y):
-    """Return the proportion of correctly classified observations in [0, 1]."""
+    """Het aandeel correct geclassificeerde observaties (tussen 0 en 1)."""
     X = np.asarray(X, dtype=float)
     Y = np.asarray(Y, dtype=float)
     d = Y.shape[1]
@@ -248,10 +242,10 @@ def mlogit_accuracy(theta, X, Y):
 
 
 def train_test_split(X, Y, beta, seed):
-    """Split observations into train and test sets with fraction beta for training.
+    """Splits data in train- en testset.
 
-    Training indices are drawn without replacement from a Generator seeded by
-    ``seed``. Test indices are the remaining rows in sorted order.
+    m_train = round(beta * m). Kies train-indices met seed, zonder herhaling.
+    De rest is de testset. Geeft (Xtrain, Ytrain, Xtest, Ytest) terug.
     """
     X = np.asarray(X, dtype=float)
     Y = np.asarray(Y, dtype=float)
@@ -269,7 +263,10 @@ def train_test_split(X, Y, beta, seed):
 
 
 def split_mlogit_accuracies(X, Y):
-    """Fit on a 70% train split (seed 123456) and return in-/out-of-sample accuracies."""
+    """Train op 70% van de data (seed 123456) en geef accuracies terug.
+
+    Geeft (in-sample accuracy, out-of-sample accuracy) terug.
+    """
     Xtrain, Ytrain, Xtest, Ytest = train_test_split(X, Y, 0.7, 123456)
     theta = mlogit(Xtrain, Ytrain)
     in_sample = mlogit_accuracy(theta, Xtrain, Ytrain)
