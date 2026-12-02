@@ -1,14 +1,9 @@
 """NLO Assignment 2: multinomial logistic regression helpers."""
 
-from __future__ import annotations
-
-import math
-from typing import Callable, List, Tuple
-
 import numpy as np
 
 
-def load_data(path: str) -> Tuple[np.ndarray, np.ndarray]:
+def load_data(path):
     """Load semicolon-separated labeled data and return affine-scaled X and one-hot Y.
 
     The first column holds class labels; remaining columns are features.
@@ -41,7 +36,7 @@ def load_data(path: str) -> Tuple[np.ndarray, np.ndarray]:
     return X, Y
 
 
-def image_data(X: np.ndarray, i: int) -> np.ndarray:
+def image_data(X, i):
     """Return observation i reshaped as a square image with black digits on white.
 
     After affine scaling, larger feature values are darker in the original data.
@@ -50,14 +45,14 @@ def image_data(X: np.ndarray, i: int) -> np.ndarray:
     """
     row = np.asarray(X[i], dtype=float)
     p = row.size
-    side = int(math.sqrt(p))
+    side = int(np.sqrt(p))
     if side * side != p:
         raise ValueError(f"Feature dimension p={p} is not a perfect square")
     img = row.reshape(side, side)
     return 1.0 - img
 
 
-def _softmax_logits(theta: np.ndarray, X: np.ndarray, d: int) -> Tuple[np.ndarray, np.ndarray]:
+def _softmax_logits(theta, X, d):
     """Compute linear predictors and class probabilities for the multinomial logit.
 
     Returns
@@ -87,7 +82,7 @@ def _softmax_logits(theta: np.ndarray, X: np.ndarray, d: int) -> Tuple[np.ndarra
     return eta, Q
 
 
-def class_probabilities(theta: np.ndarray, X: np.ndarray, d: int) -> np.ndarray:
+def class_probabilities(theta, X, d):
     """Return predicted class probabilities q_ij for all observations.
 
     Columns 0..d-2 correspond to parameterized classes; column d-1 is the
@@ -102,7 +97,7 @@ def class_probabilities(theta: np.ndarray, X: np.ndarray, d: int) -> np.ndarray:
     return probs
 
 
-def log_likelihood(theta: np.ndarray, X: np.ndarray, Y: np.ndarray) -> float:
+def log_likelihood(theta, X, Y):
     """Evaluate the unregularized multinomial log-likelihood F(theta)."""
     m, p = X.shape
     d = Y.shape[1]
@@ -116,7 +111,7 @@ def log_likelihood(theta: np.ndarray, X: np.ndarray, Y: np.ndarray) -> float:
     return F
 
 
-def grad_llh(theta: np.ndarray, X: np.ndarray, Y: np.ndarray) -> np.ndarray:
+def grad_llh(theta, X, Y):
     """Return the gradient of the unregularized log-likelihood F at theta.
 
     The gradient is stacked in the same order as theta:
@@ -141,7 +136,7 @@ def grad_llh(theta: np.ndarray, X: np.ndarray, Y: np.ndarray) -> np.ndarray:
     return grad
 
 
-def bisection(grad: Callable[[float], float], L: float, delta: float) -> float:
+def bisection(grad, L, delta):
     """Minimize a univariate function whose derivative is ``grad`` via Algorithm 1.
 
     Starts from a lower bound L with grad(L) < 0 and expands an upper bound until
@@ -166,13 +161,7 @@ def bisection(grad: Callable[[float], float], L: float, delta: float) -> float:
     return 0.5 * (L + U)
 
 
-def line_search_BFGS(
-    grad: Callable[[np.ndarray], np.ndarray],
-    x0: np.ndarray,
-    H0: np.ndarray,
-    delta: float,
-    epsilon: float,
-) -> List[np.ndarray]:
+def line_search_BFGS(grad, x0, H0, delta, epsilon):
     """Minimize a smooth function on R^n with BFGS and bisection line search.
 
     Uses search direction p = -H g and chooses step length by applying
@@ -184,13 +173,13 @@ def line_search_BFGS(
     n = x.size
     I = np.eye(n)
 
-    iterates: List[np.ndarray] = [x.copy()]
+    iterates = [x.copy()]
     g = np.asarray(grad(x), dtype=float).ravel()
 
     while float(np.linalg.norm(g)) > epsilon:
         p = -H @ g
 
-        def phi_prime(alpha: float, x=x, p=p) -> float:
+        def phi_prime(alpha, x=x, p=p):
             g_alpha = np.asarray(grad(x + alpha * p), dtype=float).ravel()
             return float(g_alpha @ p)
 
@@ -199,7 +188,7 @@ def line_search_BFGS(
             p = -g
             H = I.copy()
 
-            def phi_prime(alpha: float, x=x, p=p) -> float:
+            def phi_prime(alpha, x=x, p=p):
                 g_alpha = np.asarray(grad(x + alpha * p), dtype=float).ravel()
                 return float(g_alpha @ p)
 
@@ -222,7 +211,7 @@ def line_search_BFGS(
     return iterates
 
 
-def mlogit(X: np.ndarray, Y: np.ndarray) -> np.ndarray:
+def mlogit(X, Y):
     """Fit a regularized multinomial logit model and return the parameter vector.
 
     Maximizes F(theta) - ||theta||^2 / (2 rho) by minimizing the negated
@@ -236,18 +225,18 @@ def mlogit(X: np.ndarray, Y: np.ndarray) -> np.ndarray:
 
     rho = 1e-2 * m
     delta = 1e-2
-    epsilon = 0.1 * math.sqrt(m * (d - 1) * (p + 1))
+    epsilon = 0.1 * float(np.sqrt(m * (d - 1) * (p + 1)))
     x0 = np.zeros(n_params, dtype=float)
     H0 = (d / m) * np.eye(n_params)
 
-    def obj_grad(theta: np.ndarray) -> np.ndarray:
+    def obj_grad(theta):
         return -grad_llh(theta, X, Y) + theta / rho
 
     path = line_search_BFGS(obj_grad, x0, H0, delta, epsilon)
     return path[-1]
 
 
-def mlogit_accuracy(theta: np.ndarray, X: np.ndarray, Y: np.ndarray) -> float:
+def mlogit_accuracy(theta, X, Y):
     """Return the proportion of correctly classified observations in [0, 1]."""
     X = np.asarray(X, dtype=float)
     Y = np.asarray(Y, dtype=float)
@@ -258,9 +247,7 @@ def mlogit_accuracy(theta: np.ndarray, X: np.ndarray, Y: np.ndarray) -> float:
     return float(np.mean(pred == true))
 
 
-def train_test_split(
-    X: np.ndarray, Y: np.ndarray, beta: float, seed: int
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def train_test_split(X, Y, beta, seed):
     """Split observations into train and test sets with fraction beta for training.
 
     Training indices are drawn without replacement from a Generator seeded by
@@ -281,9 +268,7 @@ def train_test_split(
     return X[train_idx], Y[train_idx], X[test_idx], Y[test_idx]
 
 
-def split_mlogit_accuracies(
-    X: np.ndarray, Y: np.ndarray
-) -> Tuple[float, float]:
+def split_mlogit_accuracies(X, Y):
     """Fit on a 70% train split (seed 123456) and return in-/out-of-sample accuracies."""
     Xtrain, Ytrain, Xtest, Ytest = train_test_split(X, Y, 0.7, 123456)
     theta = mlogit(Xtrain, Ytrain)
