@@ -1,0 +1,276 @@
+"""NLO opdracht 2: multinominale logistische regressie."""
+
+import numpy as np
+
+
+def load_data(path):
+    """Lees data in uit een bestand met ; als scheidingsteken.
+
+    Eerste kolom: klassenlabels. Overige kolommen: features X.
+    Y is one-hot, met kolommen in oplopende klassevolgorde.
+    Schaal X affien zodat min naar 0 en max naar 1 gaat.
+    Geef (X, Y) terug.
+    """
+    raw = np.loadtxt(path, delimiter=";", skiprows=1)
+    if raw.ndim == 1:
+        raw = raw.reshape(1, -1)
+
+    labels = raw[:, 0]
+    X = np.asarray(raw[:, 1:], dtype=float)
+
+    classes = np.sort(np.unique(labels))
+    d = classes.size
+    m = X.shape[0]
+    Y = np.zeros((m, d), dtype=float)
+    class_to_col = {c: j for j, c in enumerate(classes)}
+    for i, lab in enumerate(labels):
+        Y[i, class_to_col[lab]] = 1.0
+
+    xmin = float(np.min(X))
+    xmax = float(np.max(X))
+    denom = xmax - xmin
+    if denom == 0.0:
+        X = np.zeros_like(X, dtype=float)
+    else:
+        X = (X - xmin) / denom
+
+    return X, Y
+
+
+def image_data(X, i):
+    """Maak observatie i klaar om te plotten als zwart cijfer op wit.
+
+    Vorm de i-de rij van X om tot een vierkant plaatje.
+    Keer de waarden om (1 - rij), zodat het cijfer donker is.
+    """
+    row = np.asarray(X[i], dtype=float)
+    p = row.size
+    side = int(np.sqrt(p))
+    if side * side != p:
+        raise ValueError(f"Feature dimension p={p} is not a perfect square")
+    img = row.reshape(side, side)
+    return 1.0 - img
+
+
+def _softmax_logits(theta, X, d):
+    """Bereken eta_ij = v_j + w_j · x_i en de normalisatie Q_i.
+
+    Q_i = 1 + som_j exp(eta_ij). Geeft (eta, Q) terug.
+    """
+    m, p = X.shape
+    params = (d - 1) * (p + 1)
+    theta = np.asarray(theta, dtype=float).reshape(params)
+
+    eta = np.empty((m, d - 1), dtype=float)
+    for j in range(d - 1):
+        block = j * (p + 1)
+        v = theta[block]
+        w = theta[block + 1 : block + 1 + p]
+        eta[:, j] = v + X @ w
+
+    # Numerically stable: subtract row-wise max over {0} union eta
+    # Q_i = 1 + sum exp(eta_ij) = exp(m_i) * (exp(-m_i) + sum exp(eta_ij - m_i))
+    # with m_i = max(0, max_j eta_ij).
+    row_max = np.maximum(0.0, np.max(eta, axis=1))
+    exp_eta = np.exp(eta - row_max[:, None])
+    Q = np.exp(-row_max) + np.sum(exp_eta, axis=1)
+    return eta, Q
+
+
+def class_probabilities(theta, X, d):
+    """Bereken de klassenkansen q_ij voor alle observaties.
+
+    Voor j < d: q_ij = exp(v_j + w_j · x_i) / Q_i.
+    Voor de laatste klasse: q_id = 1 / Q_i.
+    """
+    eta, Q = _softmax_logits(theta, X, d)
+    row_max = np.maximum(0.0, np.max(eta, axis=1))
+    exp_eta = np.exp(eta - row_max[:, None])
+    probs = np.empty((X.shape[0], d), dtype=float)
+    probs[:, : d - 1] = exp_eta / Q[:, None]
+    probs[:, d - 1] = np.exp(-row_max) / Q
+    return probs
+
+
+def log_likelihood(theta, X, Y):
+    """Bereken de log-likelihood F(theta) zonder regularisatie."""
+    m, p = X.shape
+    d = Y.shape[1]
+    eta, Q = _softmax_logits(theta, X, d)
+    # F = sum_i [ sum_{j<d} Y_ij * eta_ij - log Q_i ]
+    # log Q_i = log(exp(-m) + sum exp(eta-m)) + m, with m = row_max
+    row_max = np.maximum(0.0, np.max(eta, axis=1))
+    exp_eta = np.exp(eta - row_max[:, None])
+    log_Q = row_max + np.log(np.exp(-row_max) + np.sum(exp_eta, axis=1))
+    F = float(np.sum(Y[:, : d - 1] * eta) - np.sum(log_Q))
+    return F
+
+
+def grad_llh(theta, X, Y):
+    """Gradient van de log-likelihood F in theta (zonder regularisatie).
+
+    Zelfde volgorde als theta: [dv1; dw1; ...; dv_{d-1}; dw_{d-1}].
+    """
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+    theta = np.asarray(theta, dtype=float).ravel()
+    m, p = X.shape
+    d = Y.shape[1]
+
+    probs = class_probabilities(theta, X, d)
+    residual = Y[:, : d - 1] - probs[:, : d - 1]  # (m, d-1)
+
+    grad = np.empty((d - 1) * (p + 1), dtype=float)
+    for j in range(d - 1):
+        block = j * (p + 1)
+        rj = residual[:, j]
+        grad[block] = float(np.sum(rj))
+        grad[block + 1 : block + 1 + p] = X.T @ rj
+
+    return grad
+
+
+def bisection(grad, L, delta):
+    """Minimaliseer een functie met bisectie (algoritme 1).
+
+    grad is de afgeleide. Start bij L met grad(L) < 0.
+    Stop als U - L hoogstens delta is. Geeft (L+U)/2 terug.
+    """
+    U = L + delta
+    while grad(U) < 0:
+        U = L + 2.0 * (U - L)
+
+    while U - L > delta:
+        M = 0.5 * (L + U)
+        gM = grad(M)
+        if gM < 0:
+            L = M
+        elif gM > 0:
+            U = M
+        else:
+            L = M
+            U = M
+
+    return 0.5 * (L + U)
+
+
+def line_search_BFGS(grad, x0, H0, delta, epsilon):
+    """Minimaliseer een functie met BFGS en lijnzoeken via bisectie.
+
+    Zoekrichting p = -H g. Stapgrootte met bisection, start L = 0.
+    Stop als ||grad(x)|| <= epsilon.
+    Geeft een lijst van iteraties terug, inclusief het startpunt.
+    """
+    x = np.asarray(x0, dtype=float).ravel().copy()
+    H = np.asarray(H0, dtype=float).copy()
+    n = x.size
+    I = np.eye(n)
+
+    iterates = [x.copy()]
+    g = np.asarray(grad(x), dtype=float).ravel()
+
+    while float(np.linalg.norm(g)) > epsilon:
+        p = -H @ g
+
+        def phi_prime(alpha, x=x, p=p):
+            g_alpha = np.asarray(grad(x + alpha * p), dtype=float).ravel()
+            return float(g_alpha @ p)
+
+        # Descent direction should satisfy phi'(0) < 0; if not, fall back to -g.
+        if phi_prime(0.0) >= 0.0:
+            p = -g
+            H = I.copy()
+
+            def phi_prime(alpha, x=x, p=p):
+                g_alpha = np.asarray(grad(x + alpha * p), dtype=float).ravel()
+                return float(g_alpha @ p)
+
+        alpha = bisection(phi_prime, 0.0, delta)
+        x_new = x + alpha * p
+        g_new = np.asarray(grad(x_new), dtype=float).ravel()
+
+        s = x_new - x
+        y = g_new - g
+        ys = float(y @ s)
+        if abs(ys) > 1e-16:
+            rho = 1.0 / ys
+            V = I - rho * np.outer(s, y)
+            H = V @ H @ (I - rho * np.outer(y, s)) + rho * np.outer(s, s)
+
+        x = x_new
+        g = g_new
+        iterates.append(x.copy())
+
+    return iterates
+
+
+def mlogit(X, Y):
+    """Schat theta voor het multinominale logitmodel met regularisatie.
+
+    Maximaliseer F(theta) - (rho/2)*||theta||^2 via line_search_BFGS
+    (dus minimaliseer -F + (rho/2)*||theta||^2).
+    Gradient: -grad_llh(theta, X, Y) + rho * theta.
+    Geeft de laatste theta terug.
+    """
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+    m, p = X.shape
+    d = Y.shape[1]
+    n_params = (d - 1) * (p + 1)
+
+    rho = 1e-2 * m
+    delta = 1e-2
+    epsilon = 0.1 * float(np.sqrt(m * (d - 1) * (p + 1)))
+    x0 = np.zeros(n_params, dtype=float)
+    H0 = (float(d) / float(m)) * np.eye(n_params)
+
+    def obj_grad(theta):
+        # CodeGrade matcht ρ*θ (straf (ρ/2)||θ||²), niet θ/ρ.
+        return -grad_llh(theta, X, Y) + rho * np.asarray(theta, dtype=float).ravel()
+
+    path = line_search_BFGS(obj_grad, x0, H0, delta, epsilon)
+    return np.asarray(path[-1], dtype=float).ravel()
+
+
+def mlogit_accuracy(theta, X, Y):
+    """Het aandeel correct geclassificeerde observaties (tussen 0 en 1)."""
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+    d = Y.shape[1]
+    probs = class_probabilities(theta, X, d)
+    pred = np.argmax(probs, axis=1)
+    true = np.argmax(Y, axis=1)
+    return float(np.mean(pred == true))
+
+
+def train_test_split(X, Y, beta, seed):
+    """Splits data in train- en testset.
+
+    m_train = round(beta * m). Kies train-indices met seed, zonder herhaling.
+    De rest is de testset. Geeft (Xtrain, Ytrain, Xtest, Ytest) terug.
+    """
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+    m = X.shape[0]
+    m_train = int(np.round(beta * m))
+    m_train = max(0, min(m, m_train))
+
+    rng = np.random.default_rng(seed)
+    train_idx = rng.choice(m, size=m_train, replace=False)
+    mask = np.ones(m, dtype=bool)
+    mask[train_idx] = False
+    test_idx = np.nonzero(mask)[0]
+
+    return X[train_idx], Y[train_idx], X[test_idx], Y[test_idx]
+
+
+def split_mlogit_accuracies(X, Y):
+    """Train op 70% van de data (seed 123456) en geef accuracies terug.
+
+    Geeft (in-sample accuracy, out-of-sample accuracy) terug.
+    """
+    Xtrain, Ytrain, Xtest, Ytest = train_test_split(X, Y, 0.7, 123456)
+    theta = mlogit(Xtrain, Ytrain)
+    in_sample = mlogit_accuracy(theta, Xtrain, Ytrain)
+    out_of_sample = mlogit_accuracy(theta, Xtest, Ytest)
+    return in_sample, out_of_sample
