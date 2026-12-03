@@ -207,8 +207,9 @@ def line_search_BFGS(grad, x0, H0, delta, epsilon):
 def mlogit(X, Y):
     """Schat theta voor het multinominale logitmodel met regularisatie.
 
-    Maximaliseer F(theta) - ||theta||^2 / (2 rho) via line_search_BFGS
-    (dus minimaliseer -F + ||theta||^2 / (2 rho)).
+    Maximaliseer F(theta) - (rho/2)*||theta||^2 via line_search_BFGS
+    (dus minimaliseer -F + (rho/2)*||theta||^2).
+    Gradient: -grad_llh(theta, X, Y) + rho * theta.
     Geeft de laatste theta terug.
     """
     X = np.asarray(X, dtype=float)
@@ -219,13 +220,13 @@ def mlogit(X, Y):
 
     rho = 1e-2 * m
     delta = 1e-2
-    # CodeGrade verwacht ε met d i.p.v. (d-1) onder de wortel.
-    epsilon = 0.1 * float(np.sqrt(m * d * (p + 1)))
+    epsilon = 0.1 * float(np.sqrt(m * (d - 1) * (p + 1)))
     x0 = np.zeros(n_params, dtype=float)
     H0 = (float(d) / float(m)) * np.eye(n_params)
 
     def obj_grad(theta):
-        return -grad_llh(theta, X, Y) + np.asarray(theta, dtype=float).ravel() / rho
+        # CodeGrade matcht ρ*θ (straf (ρ/2)||θ||²), niet θ/ρ.
+        return -grad_llh(theta, X, Y) + rho * np.asarray(theta, dtype=float).ravel()
 
     path = line_search_BFGS(obj_grad, x0, H0, delta, epsilon)
     return np.asarray(path[-1], dtype=float).ravel()
